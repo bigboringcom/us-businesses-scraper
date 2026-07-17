@@ -1,0 +1,22 @@
+{
+    "actorSpecification": 1,
+    "fields": {
+        "type": "object",
+        "properties": {
+            "name": { "title": "Name", "type": "string", "description": "Business name" },
+            "phone": { "title": "Phone", "type": "string", "description": "Phone number" },
+            "address": { "title": "Address", "type": "string", "description": "Full address" },
+            "website": { "title": "Website", "type": "string", "description": "Website URL" },
+            "description": { "title": "Description", "type": "string", "description": "Business description" },
+            "sourceUrl": { "title": "Source URL", "type": "string", "description": "URL where data was found" }
+        },
+        "additionalProperties": true
+    },
+    "views": {
+        "overview": {
+            "title": "Overview",
+            "transformation": { "fields": ["name", "phone", "address", "website", "description"] },
+            "display": { "component": "table" }
+        }
+    }
+}

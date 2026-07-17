@@ -1,0 +1,15 @@
+{
+  "name": "us-businesses-scraper",
+  "version": "1.0.0",
+  "description": "Extracts US businesses with phone, address, website from Hotfrog. Covers dentists, plumbers, restaurants, legal, healthcare and real estate.",
+  "main": "src/main.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.js"
+  },
+  "dependencies": {
+    "apify": "^3.2.0",
+    "cheerio": "^1.0.0-rc.12",
+    "crawlee": "^3.9.0"
+  }
+}
