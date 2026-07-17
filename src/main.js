@@ -33,16 +33,23 @@ const crawler = new PlaywrightCrawler({
         if (totalItems >= maxItems) return;
 
         await page.waitForLoadState('domcontentloaded', { timeout: 30000 }).catch(() => {});
-        await page.waitForTimeout(3000);
+        await page.waitForTimeout(2000);
 
-        // Dismiss cookie banner if present
+        // Dismiss cookie banner — Hotfrog requires this before showing listings
         try {
-            const acceptBtn = page.locator('button:has-text("ACCEPT ALL")').first();
-            if (await acceptBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-                await acceptBtn.click().catch(() => {});
-                await page.waitForTimeout(1000);
+            for (const sel of ['button:has-text("ACCEPT ALL")', 'button:has-text("Accept All")', 'button:has-text("Accept")', '[class*="accept"]']) {
+                const btn = page.locator(sel).first();
+                if (await btn.isVisible({ timeout: 2000 }).catch(() => false)) {
+                    await btn.click().catch(() => {});
+                    log.info('Clicked cookie consent');
+                    break;
+                }
             }
         } catch {}
+
+        // Wait for listings to appear after consent
+        await page.waitForTimeout(4000);
+        await page.waitForSelector('a[href^="tel:"], a[href*="/company/"]', { timeout: 15000 }).catch(() => {});
 
         log.info(`Processing: ${request.url}`);
 
