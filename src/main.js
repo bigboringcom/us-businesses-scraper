@@ -1,4 +1,4 @@
-import { CheerioCrawler, log } from 'crawlee';
+import { PlaywrightCrawler, log } from 'crawlee';
 import { Actor } from 'apify';
 
 await Actor.init();
@@ -16,98 +16,94 @@ const START_URLS = [
     'https://www.hotfrog.com/search/us/health-care',
 ];
 
-const NOISE = ['login', 'register', 'add business', 'claim this business', 'review now', 'message business', 'privacy', 'terms', 'hotfrog', 'popular searches', 'show details'];
+const NOISE = ['login', 'register', 'add business', 'claim this business', 'review now', 'message business', 'privacy', 'terms', 'hotfrog', 'popular searches', 'show details', 'accept all', 'decline all', 'cookie'];
 let totalItems = 0;
 
-const crawler = new CheerioCrawler({
+const proxyConfiguration = await Actor.createProxyConfiguration({ useApifyProxy: true });
+
+const crawler = new PlaywrightCrawler({
+    proxyConfiguration,
     maxRequestRetries: 2,
-    maxConcurrency: 3,
-    async requestHandler({ $, request, enqueueLinks }) {
+    maxConcurrency: 2,
+    navigationTimeoutSecs: 45,
+    requestHandlerTimeoutSecs: 60,
+    headless: true,
+
+    async requestHandler({ page, request }) {
         if (totalItems >= maxItems) return;
 
-        const isDetailPage = request.userData.type === 'detail' || request.url.includes('/company/');
+        await page.waitForLoadState('domcontentloaded', { timeout: 30000 }).catch(() => {});
+        await page.waitForTimeout(3000);
 
-        if (isDetailPage) {
-            log.info(`Detail: ${request.url}`);
-            let name = $('h1, h2').first().text().trim();
-            if (!name || name.length < 3) name = $('title').text().replace(/\s*[-|].*$/, '').trim();
-            if (!name || name.length < 3 || NOISE.some(n => name.toLowerCase().includes(n))) return;
+        // Dismiss cookie banner if present
+        try {
+            const acceptBtn = page.locator('button:has-text("ACCEPT ALL")').first();
+            if (await acceptBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+                await acceptBtn.click().catch(() => {});
+                await page.waitForTimeout(1000);
+            }
+        } catch {}
 
-            let phone = '';
-            $('a[href^="tel:"]').each((_, el) => {
-                const p = ($(el).attr('href') || '').replace('tel:', '').replace('+1', '').trim();
-                if (p.replace(/\D/g, '').length >= 7) { phone = p; return false; }
+        log.info(`Processing: ${request.url}`);
+
+        // Extract businesses directly from page
+        const businesses = await page.evaluate((noise) => {
+            const results = [];
+            // Find all tel: links and extract from their parent cards
+            document.querySelectorAll('a[href^="tel:"]').forEach(telLink => {
+                const phone = telLink.getAttribute('href').replace('tel:', '').replace('+1', '').trim();
+                if (phone.replace(/\D/g, '').length < 7) return;
+
+                const card = telLink.closest('div, li, article, section');
+                if (!card) return;
+
+                // Name from heading links
+                const nameEl = card.querySelector('h3 a, h2 a, h4 a') || card.querySelector('a[href*="/company/"]');
+                let name = nameEl ? nameEl.textContent.trim() : '';
+                if (!name || name.length < 3) return;
+                if (noise.some(n => name.toLowerCase().includes(n))) return;
+
+                // Address
+                const cardText = card.textContent;
+                let address = '';
+                const addrMatch = cardText.match(/(\d+[^,]+,\s*[A-Za-z\s]+,\s*[A-Z]{2},?\s*\d{5}(?:-\d{4})?)/);
+                if (addrMatch) address = addrMatch[1].trim();
+
+                // Description
+                let description = '';
+                const descEl = card.querySelector('p');
+                if (descEl) description = descEl.textContent.trim().slice(0, 200);
+
+                results.push({ name, phone, address: address || 'Not Found', description });
             });
+            return results;
+        }, NOISE);
 
-            let address = '';
-            const bodyText = $('body').text();
-            const addrMatch = bodyText.match(/(\d+[^,]+,\s*[A-Za-z\s]+,\s*[A-Z]{2},?\s*\d{5}(?:-\d{4})?)/);
-            if (addrMatch) address = addrMatch[1].trim();
-
-            let website = '';
-            $('a[href^="http"]').each((_, el) => {
-                const href = $(el).attr('href') || '';
-                if (!href.includes('hotfrog.com') && !href.includes('facebook.com') && !href.includes('google.com') && !href.includes('twitter.com') && !href.includes('yext.com') && !href.includes('locafy.com')) {
-                    website = href; return false;
-                }
-            });
-
-            let description = $('meta[name="description"]').attr('content') || '';
-            description = description.slice(0, 200);
-
-            await Actor.pushData([{ name, phone: phone || 'Not Found', address: address || 'Not Found', website: website || 'Not Found', description, sourceUrl: request.url }]);
+        for (const biz of businesses) {
+            if (totalItems >= maxItems) break;
+            await Actor.pushData({ ...biz, website: 'Not Found', sourceUrl: request.url });
             totalItems++;
-            log.info(`✅ ${name} | ${phone || 'no phone'}`);
-            return;
         }
 
-        // LISTING PAGE — extract directly from cards
-        log.info(`Listing: ${request.url}`);
-        let extracted = 0;
+        log.info(`✅ Extracted ${businesses.length} from ${request.url} (total: ${totalItems})`);
 
-        const phoneLinks = $('a[href^="tel:"]').toArray();
-        for (const el of phoneLinks) {
-            if (totalItems + extracted >= maxItems) break;
-            const phoneLink = $(el);
-            const phone = (phoneLink.attr('href') || '').replace('tel:', '').replace('+1', '').trim();
-            if (phone.replace(/\D/g, '').length < 7) continue;
-
-            const card = phoneLink.closest('div, li, article, section');
-            let name = card.find('h3 a, h2 a, h4 a').first().text().trim();
-            if (!name) name = card.find('a[href*="/company/"]').first().text().trim();
-            if (!name || name.length < 3 || NOISE.some(n => name.toLowerCase().includes(n))) continue;
-
-            const cardText = card.text();
-            let address = '';
-            const addrMatch = cardText.match(/(\d+[^,]+,\s*[A-Za-z\s]+,\s*[A-Z]{2},?\s*\d{5}(?:-\d{4})?)/);
-            if (addrMatch) address = addrMatch[1].trim();
-
-            let description = '';
-            const descEl = card.find('p, .description').first();
-            if (descEl.length) description = descEl.text().trim().slice(0, 200);
-
-            await Actor.pushData([{ name, phone, address: address || 'Not Found', website: 'Not Found', description, sourceUrl: request.url }]);
-            extracted++;
-        }
-
-        totalItems += extracted;
-        log.info(`✅ Extracted ${extracted} from ${request.url} (total: ${totalItems})`);
-
-        // Pagination
+        // Pagination — find next page links
         if (totalItems < maxItems) {
-            $('a[href*="/search/us/"]').each((_, el) => {
-                const href = $(el).attr('href') || '';
-                if (href.match(/\/\d+$/)) {
-                    const fullUrl = href.startsWith('http') ? href : `https://www.hotfrog.com${href}`;
-                    crawler.addRequests([{ url: fullUrl }]);
-                }
+            const nextLinks = await page.evaluate(() => {
+                const links = [];
+                document.querySelectorAll('a[href*="/search/us/"]').forEach(a => {
+                    const href = a.getAttribute('href');
+                    if (href && href.match(/\/\d+$/)) links.push(href.startsWith('http') ? href : `https://www.hotfrog.com${href}`);
+                });
+                return [...new Set(links)].slice(0, 3);
             });
+            for (const url of nextLinks) await crawler.addRequests([{ url }]);
         }
     },
 });
 
 setTimeout(() => { log.warning(`Max run time ${maxRunTimeMinutes}m reached.`); crawler.teardown(); }, maxRunTimeMinutes * 60 * 1000);
-log.info('Starting US Businesses Scraper (Hotfrog)...');
+log.info('Starting US Businesses Scraper (Hotfrog - Playwright)...');
 await crawler.run(START_URLS);
 log.info(`🎉 Done. Total: ${totalItems}`);
 await Actor.exit();
